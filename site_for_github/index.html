@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glass-block house model</title>
+<meta name="claude:search" content="A dark presentation page for an architecture term project, built around an interactive 3D model of a glass-block building with a steel frame, a curved tubenet, floors, interior walls and a roof build-up. Visitors drag to rotate the white wireframe model, step through preset views, zoom, explode the systems apart and switch each system on or off. Looks like a theme-park design studio site: black ground, heavy uppercase type, small monospace labels.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;800;900&family=Space+Mono:wght@400;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#06080b;--panel:#0c1016;--line:#262d38;--ink:#f2f4f7;--dim:#8a94a3;--acc:#49b6ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.55 Montserrat,system-ui,sans-serif;overflow-x:clip}
+.mono{font-family:"Space Mono",ui-monospace,monospace;font-size:13px;letter-spacing:.14em;text-transform:uppercase}
+a{color:inherit}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px max(4vw,16px);background:rgba(6,8,11,.92);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;margin-right:auto;text-decoration:none}
+.logo b{font-weight:900;font-size:18px;line-height:1;letter-spacing:.04em}
+.logo small{display:block;font-weight:500;font-size:11px;letter-spacing:.3em;color:var(--dim)}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav a,.btn{font:700 13px/1 "Space Mono",monospace;letter-spacing:.1em;text-transform:uppercase;text-decoration:none;color:var(--ink);background:none;border:1px solid #4a5361;padding:12px 14px;min-height:44px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+nav a:first-child{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn:hover,nav a:hover{border-color:var(--ink)}
+.btn:focus-visible,nav a:focus-visible,.card:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.stage{position:relative;height:min(78vh,820px);min-height:440px;background:radial-gradient(ellipse at 50% 40%,#121a24 0,var(--bg) 70%)}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#view:active{cursor:grabbing}
+.title{position:absolute;left:max(4vw,16px);bottom:28px;pointer-events:none;max-width:92%}
+.title h1{margin:0;font-weight:900;text-transform:uppercase;line-height:1.02;font-size:clamp(34px,6vw,76px)}
+.title h1 span{display:block;color:transparent;-webkit-text-stroke:1.5px var(--ink)}
+.title p{margin:10px 0 0;color:var(--dim)}
+#load{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--dim)}
+#load .bar{width:min(320px,70vw);height:2px;background:var(--line);margin:14px auto 0}
+#load .bar i{display:block;height:100%;width:0;background:var(--acc)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:14px max(4vw,16px);border-block:1px solid var(--line);background:var(--panel)}
+.ctl .hint{color:var(--dim);padding-inline:8px}
+.ctl label{display:flex;align-items:center;gap:10px;color:var(--dim)}
+input[type=range]{width:160px;accent-color:var(--acc);height:44px}
+#vname{color:var(--acc);min-width:12ch;text-align:center}
+.band{padding:clamp(28px,4vw,64px) max(4vw,16px)}
+.band h2{font-weight:900;text-transform:uppercase;font-size:clamp(28px,4vw,48px);line-height:1.05;margin:0 0 6px}
+.band>p{color:var(--dim);margin:0 0 24px;max-width:70ch}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:12px;max-width:1400px}
+.card{all:unset;box-sizing:border-box;cursor:pointer;background:var(--panel);border:1px solid var(--line);padding:16px;display:grid;gap:6px;min-height:150px;align-content:start}
+.card .n{font-weight:900;font-size:44px;line-height:1}
+.card .t{font-weight:800;font-size:17px;text-transform:uppercase;line-height:1.15}
+.card .c{color:var(--dim)}
+.card .s{justify-self:start;margin-top:6px;border:1px solid #4a5361;padding:6px 8px;font-size:12px}
+.card[aria-pressed=true] .s{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.card[aria-pressed=false]{opacity:.45}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);max-width:1400px}
+.facts div{background:var(--bg);padding:20px}
+.facts b{display:block;font-weight:900;font-size:clamp(28px,3.4vw,40px);line-height:1.05}
+.facts span{color:var(--dim)}
+footer{padding:28px max(4vw,16px);border-top:1px solid var(--line);color:var(--dim);display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <a class="logo" href="#model" aria-label="Term project 445">
+    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#f2f4f7" stroke-width="2"/><path d="M20 8 31 14v12l-11 6-11-6V14z" fill="none" stroke="#f2f4f7" stroke-width="2"/><path d="M9 14l11 6 11-6M20 20v12" fill="none" stroke="#49b6ff" stroke-width="2"/></svg>
+    <span><b>TERM PROJECT</b><small>ARCH 445</small></span>
+  </a>
+  <nav><a href="#model">Model</a><a href="#systems">Systems</a><a href="#facts">Facts</a></nav>
+</header>
+
+<section class="stage" id="model">
+  <canvas id="view" aria-label="Interactive 3D model, drag to rotate"></canvas>
+  <div id="load"><div><div class="mono" id="ltxt">Loading model</div><div class="bar"><i id="lbar"></i></div></div></div>
+  <div class="title">
+    <h1><span>Steel, net</span>and glass block</h1>
+    <p class="mono">Cutout model · drag to rotate · scroll to zoom</p>
+  </div>
+</section>
+
+<div class="ctl">
+  <button class="btn" id="prev">← Prev</button>
+  <span class="mono" id="vname">Axon south-west</span>
+  <button class="btn" id="next">Next →</button>
+  <span class="mono hint">Drag to rotate</span>
+  <button class="btn" id="zin">+ Zoom in</button>
+  <button class="btn" id="zout">− Zoom out</button>
+  <button class="btn" id="orbit" aria-pressed="true">Orbit: on</button>
+  <label class="mono" for="exp">Explode <input type="range" autocomplete="off" id="exp" min="0" max="5" step="0.1" value="0"></label>
+</div>
+
+<section class="band" id="systems">
+  <h2>Seven systems, one model</h2>
+  <p>Switch a system off to see what sits behind it, or pull them apart with Explode. Counts are the parts exported from Rhino.</p>
+  <div class="cards" id="cards"></div>
+</section>
+
+<section class="band" id="facts">
+  <h2>The cutout in numbers</h2>
+  <p>Size of the exported cutout and what went into the web model.</p>
+  <div class="facts" id="factgrid"></div>
+</section>
+
+<footer class="mono"><span>Term project · ARCH 445</span><span>Model exported from Rhino</span></footer>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const EXPLODE = {floors:0, people:0, interior:1, frame:2, net:3, envelope:4, roof:5};
+const VIEWS = [
+  ["Axon south-west", [-1, 0.8, 1]],
+  ["Axon north-east", [1, 0.8, -1]],
+  ["Top", [0.001, 1, 0.001]],
+  ["South elevation", [0, 0.12, 1]],
+  ["Worm's eye", [-1, -0.45, 1]],
+];
+let vi = 0;
+$('exp').value = 0;
+
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 2000);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.autoRotate = true; controls.autoRotateSpeed = 0.6;
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(-1, 2, 1.4); scene.add(sun);
+const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);
+const holders = {};
+let R = 30, tween = null;
+
+const ro = new ResizeObserver(() => {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  if (w > 700) camera.setViewOffset(w, h, -w * 0.08, 0, w, h); else camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+});
+ro.observe(canvas);
+
+function goView(i) {
+  vi = (i + VIEWS.length) % VIEWS.length;
+  $('vname').textContent = VIEWS[vi][0];
+  const d = new THREE.Vector3(...VIEWS[vi][1]).normalize().multiplyScalar(R * 3.1);
+  tween = {from: camera.position.clone(), to: d, t: 0};
+  controls.target.set(0, 0, 0);
+}
+function zoom(f) {
+  const off = camera.position.clone().sub(controls.target).multiplyScalar(f);
+  tween = {from: camera.position.clone(), to: controls.target.clone().add(off), t: 0};
+}
+$('prev').onclick = () => goView(vi - 1);
+$('next').onclick = () => goView(vi + 1);
+$('zin').onclick = () => zoom(0.75);
+$('zout').onclick = () => zoom(1.33);
+$('orbit').onclick = e => {
+  controls.autoRotate = !controls.autoRotate;
+  e.currentTarget.textContent = 'Orbit: ' + (controls.autoRotate ? 'on' : 'off');
+  e.currentTarget.setAttribute('aria-pressed', controls.autoRotate);
+};
+$('exp').oninput = e => {
+  const a = +e.target.value;
+  for (const id in holders) holders[id].position.z = (EXPLODE[id] || 0) * a;
+};
+addEventListener('keydown', e => {
+  if (e.target.closest('input')) return;
+  if (e.key === 'ArrowLeft') goView(vi - 1);
+  if (e.key === 'ArrowRight') goView(vi + 1);
+});
+
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (reduce) controls.autoRotate = false, $('orbit').textContent = 'Orbit: off', $('orbit').setAttribute('aria-pressed', 'false');
+
+function loop() {
+  requestAnimationFrame(loop);
+  if (tween) {
+    tween.t = Math.min(1, tween.t + (reduce ? 1 : 0.04));
+    const k = 1 - (1 - tween.t) ** 3;
+    camera.position.lerpVectors(tween.from, tween.to, k);
+    if (tween.t >= 1) tween = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+async function fetchBytes(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(url + ' ' + res.status);
+  const total = +res.headers.get('Content-Length') || 0;
+  const reader = res.body.getReader();
+  const parts = []; let got = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    $('ltxt').textContent = 'Loading model · ' + (got / 1e6).toFixed(1) + (total ? ' / ' + (total / 1e6).toFixed(1) : '') + ' MB';
+    if (total) $('lbar').style.width = (100 * got / total) + '%';
+  }
+  const out = new Uint8Array(got); let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  if (!url.endsWith('.txt')) return out.buffer;
+  $('ltxt').textContent = 'Building model';
+  const bin = atob(new TextDecoder().decode(out));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function start() {
+  const man = await (await fetch('model.json')).json();
+  const buf = await fetchBytes('model.bin').catch(() => fetchBytes('model.b64.txt'));
+  const ext = 65535 * man.scale;
+  const [sx, sy, sz] = man.size;
+  root.position.set(-sx / 2, -sz / 2, sy / 2);
+  R = Math.hypot(sx, sy, sz) / 2;
+  const u16 = ([o, n]) => new Uint16Array(buf, o, n);
+  const u32 = ([o, n]) => new Uint32Array(buf, o, n);
+  const lineMat = new THREE.LineBasicMaterial({color: 0xf2f4f7, transparent: true, opacity: 0.8});
+  const solidMat = new THREE.MeshPhongMaterial({color: 0x161d27, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+  const glassMat = new THREE.MeshPhongMaterial({color: 0x49b6ff, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, flatShading: true});
+  const peopleMat = new THREE.MeshPhongMaterial({color: 0x49b6ff, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+  let segs = 0, tris = 0, objs = 0;
+  for (const g of man.groups) {
+    const h = new THREE.Group(); h.scale.setScalar(ext); root.add(h); holders[g.id] = h;
+    objs += g.objects;
+    const add = (part, mat) => {
+      if (!part.idx[1]) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(u16(part.pos), 3, true));
+      geo.setIndex(new THREE.BufferAttribute(u32(part.idx), 1));
+      const m = new THREE.Mesh(geo, mat); if (mat === glassMat) m.renderOrder = 2; h.add(m);
+      tris += part.idx[1] / 3;
+    };
+    add(g.solid, g.id === 'people' ? peopleMat : solidMat);
+    add(g.glass, glassMat);
+    if (g.lines[1] && g.id !== 'people') {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(u16(g.lines), 3, true));
+      h.add(new THREE.LineSegments(geo, lineMat));
+      segs += g.lines[1] / 6;
+    }
+  }
+  root.traverse(o => { o.frustumCulled = false; });
+  $('load').remove();
+  camera.position.set(-1, 0.8, 1).normalize().multiplyScalar(R * 3.1);
+  goView(0);
+
+  $('cards').innerHTML = man.groups.map((g, i) =>
+    '<button class="card" aria-pressed="true" data-id="' + esc(g.id) + '"><span class="n">0' + (i + 1) +
+    '</span><span class="t">' + esc(g.label) + '</span><span class="c mono">' + esc(g.objects.toLocaleString()) +
+    ' parts</span><span class="s mono">Shown</span></button>').join('');
+  $('cards').onclick = e => {
+    const c = e.target.closest('.card'); if (!c) return;
+    const on = c.getAttribute('aria-pressed') !== 'true';
+    c.setAttribute('aria-pressed', on); c.querySelector('.s').textContent = on ? 'Shown' : 'Hidden';
+    holders[c.dataset.id].visible = on;
+  };
+  const facts = [
+    [sx.toFixed(1) + ' m', 'East–west'],
+    [sy.toFixed(1) + ' m', 'North–south'],
+    [sz.toFixed(1) + ' m', 'Height of the cutout'],
+    [objs.toLocaleString(), 'Parts in the web model'],
+    [Math.round(tris / 1000) + 'k', 'Triangles'],
+    [Math.round(segs / 1000) + 'k', 'Edge lines'],
+  ];
+  $('factgrid').innerHTML = facts.map(f => '<div><b>' + esc(f[0]) + '</b><span class="mono">' + esc(f[1]) + '</span></div>').join('');
+}
+
+loop();
+start().catch(err => { $('ltxt').textContent = 'Model failed to load: ' + err.message; });
+}
+</script>
+</body>
+</html>
