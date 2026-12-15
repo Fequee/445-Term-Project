@@ -143,8 +143,9 @@ const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);
 const holders = {};
 let R = 30, tween = null, SIZE = [30, 30, 30], EXP_MAX = 5;
 // Bounding sphere of the model, grown by how far Explode has pulled the layers up.
-const radius = a => Math.hypot(SIZE[0], SIZE[1], SIZE[2] + EXP_MAX * a) / 2;
-const centerY = a => EXP_MAX * a / 2;
+const radius = a => Math.hypot(SIZE[0], SIZE[1], SIZE[2] + EXP_MAX * a * 1.9) / 2;
+// Layers spread evenly above and below the model's centre, so the centre stays put.
+const centerY = a => 0;
 // Camera distance that fits a sphere of radius r in the narrower of the two view angles.
 function fitDist(r) {
   const v = THREE.MathUtils.degToRad(camera.fov) / 2;
@@ -184,7 +185,7 @@ $('orbit').onclick = e => {
 $('exp').oninput = e => {
   const a = +e.target.value;
   const prev = +e.target.dataset.a || 0; e.target.dataset.a = a;
-  for (const id in holders) holders[id].position.z = (EXPLODE[id] || 0) * a;
+  for (const id in holders) holders[id].position.z = ((EXPLODE[id] || 0) - EXP_MAX / 2) * a;
   // Keep the exploded model in frame: move the orbit centre up and back off by the same zoom ratio.
   if (tween) { camera.position.copy(tween.to); tween = null; }
   const off = camera.position.clone().sub(controls.target).multiplyScalar(fitDist(radius(a)) / fitDist(radius(prev)));
