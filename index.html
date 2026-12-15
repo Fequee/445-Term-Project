@@ -119,7 +119,6 @@ footer{padding:28px max(4vw,16px);border-top:1px solid var(--line);color:var(--d
 <script>
 {
 const $ = id => document.getElementById(id);
-const EXPLODE = {floors:0, people:0, interior:1, frame:2, net:3, envelope:4, roof:5};
 const VIEWS = [
   ["Axon south-west", [-1, 0.8, 1]],
   ["Axon north-east", [1, 0.8, -1]],
@@ -141,11 +140,58 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.55));
 const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(-1, 2, 1.4); scene.add(sun);
 const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);
 const holders = {};
-let R = 30, tween = null, SIZE = [30, 30, 30], EXP_MAX = 5;
-// Bounding sphere of the model, grown by how far Explode has pulled the layers up.
-const radius = a => Math.hypot(SIZE[0], SIZE[1], SIZE[2] + EXP_MAX * a * 1.9) / 2;
-// Layers spread evenly above and below the model's centre, so the centre stays put.
+let R = 30, tween = null, SIZE = [30, 30, 30];
+// Explode: every separate piece moves away from the model's centre along all three axes,
+// by its own distance from the centre times K at full slider (slider runs 0-5).
+const K = 1.2 / 5;
+const EXP = {uExplode: {value: 0}, uCenter: {value: new THREE.Vector3()}};
+// Bounding sphere of the model; exploding scales every piece's offset, so the sphere grows with it.
+const radius = a => Math.hypot(...SIZE) / 2 * (1 + K * a);
 const centerY = a => 0;
+// Shift each vertex by (its piece's centre - model centre) * uExplode, on the GPU.
+function explodable(mat) {
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, EXP);
+    sh.vertexShader = 'attribute vec3 piece;\nuniform float uExplode;\nuniform vec3 uCenter;\n' +
+      sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += (piece - uCenter) * uExplode;');
+  };
+  return mat;
+}
+// Split one layer into its separate pieces: vertices at the same spot are joined, as are the
+// corners of a triangle and the two ends of an edge line. Returns, per part, each vertex's piece centre.
+function pieceCentres(parts) {
+  let total = 0; for (const p of parts) total += p.pos.length / 3;
+  const parent = new Int32Array(total); for (let i = 0; i < total; i++) parent[i] = i;
+  const find = x => { while (parent[x] !== x) x = parent[x] = parent[parent[x]]; return x; };
+  const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[b] = a; };
+  const seen = new Map(); let base = 0;
+  for (const p of parts) {
+    const P = p.pos, n = P.length / 3;
+    for (let v = 0; v < n; v++) {
+      const k = P[3 * v] * 4294967296 + P[3 * v + 1] * 65536 + P[3 * v + 2];
+      const w = seen.get(k); if (w === undefined) seen.set(k, base + v); else join(w, base + v);
+    }
+    if (p.idx) { const I = p.idx; for (let t = 0; t < I.length; t += 3) { join(base + I[t], base + I[t + 1]); join(base + I[t], base + I[t + 2]); } }
+    else for (let v = 0; v < n; v += 2) join(base + v, base + v + 1);
+    base += n;
+  }
+  const lo = new Float32Array(total * 3).fill(Infinity), hi = new Float32Array(total * 3).fill(-Infinity);
+  const root = new Int32Array(total); base = 0;
+  for (const p of parts) {
+    const P = p.pos, n = P.length / 3;
+    for (let v = 0; v < n; v++) {
+      const r = root[base + v] = find(base + v);
+      for (let c = 0; c < 3; c++) { const x = P[3 * v + c]; if (x < lo[3 * r + c]) lo[3 * r + c] = x; if (x > hi[3 * r + c]) hi[3 * r + c] = x; }
+    }
+    base += n;
+  }
+  base = 0;
+  return parts.map(p => {
+    const n = p.pos.length / 3, out = new Float32Array(n * 3);
+    for (let v = 0; v < n; v++) { const r = root[base + v]; for (let c = 0; c < 3; c++) out[3 * v + c] = (lo[3 * r + c] + hi[3 * r + c]) / 2 / 65535; }
+    base += n; return out;
+  });
+}
 // Camera distance that fits a sphere of radius r in the narrower of the two view angles.
 function fitDist(r) {
   const v = THREE.MathUtils.degToRad(camera.fov) / 2;
@@ -185,8 +231,8 @@ $('orbit').onclick = e => {
 $('exp').oninput = e => {
   const a = +e.target.value;
   const prev = +e.target.dataset.a || 0; e.target.dataset.a = a;
-  for (const id in holders) holders[id].position.z = ((EXPLODE[id] || 0) - EXP_MAX / 2) * a;
-  // Keep the exploded model in frame: move the orbit centre up and back off by the same zoom ratio.
+  EXP.uExplode.value = K * a;
+  // Keep the exploded model in frame: back the camera off by the same ratio the model grew.
   if (tween) { camera.position.copy(tween.to); tween = null; }
   const off = camera.position.clone().sub(controls.target).multiplyScalar(fitDist(radius(a)) / fitDist(radius(prev)));
   controls.target.y += centerY(a) - centerY(prev);
@@ -245,32 +291,37 @@ async function start() {
   const [sx, sy, sz] = man.size;
   root.position.set(-sx / 2, -sz / 2, sy / 2);
   SIZE = [sx, sy, sz]; R = radius(0);
+  EXP.uCenter.value.set(sx, sy, sz).multiplyScalar(0.5 / ext);
   const u16 = ([o, n]) => new Uint16Array(buf, o, n);
   const u32 = ([o, n]) => new Uint32Array(buf, o, n);
-  const lineMat = new THREE.LineBasicMaterial({color: 0xf2f4f7, transparent: true, opacity: 0.8});
-  const solidMat = new THREE.MeshPhongMaterial({color: 0x161d27, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
-  const glassMat = new THREE.MeshPhongMaterial({color: 0x49b6ff, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, flatShading: true});
-  const peopleMat = new THREE.MeshPhongMaterial({color: 0x49b6ff, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+  $('ltxt').textContent = 'Building model';
+  await new Promise(r => setTimeout(r, 30));
+  const lineMat = explodable(new THREE.LineBasicMaterial({color: 0xf2f4f7, transparent: true, opacity: 0.8}));
+  const solidMat = explodable(new THREE.MeshPhongMaterial({color: 0x161d27, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
+  const glassMat = explodable(new THREE.MeshPhongMaterial({color: 0x49b6ff, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, flatShading: true}));
+  const peopleMat = explodable(new THREE.MeshPhongMaterial({color: 0x49b6ff, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
   let segs = 0, tris = 0, objs = 0;
   for (const g of man.groups) {
     const h = new THREE.Group(); h.scale.setScalar(ext); root.add(h); holders[g.id] = h;
     objs += g.objects;
-    const add = (part, mat) => {
-      if (!part.idx[1]) return;
+    const parts = [];
+    if (g.solid.idx[1]) parts.push({pos: u16(g.solid.pos), idx: u32(g.solid.idx), mat: g.id === 'people' ? peopleMat : solidMat});
+    if (g.glass.idx[1]) parts.push({pos: u16(g.glass.pos), idx: u32(g.glass.idx), mat: glassMat});
+    if (g.lines[1] && g.id !== 'people') parts.push({pos: u16(g.lines), idx: null, mat: lineMat});
+    const centres = pieceCentres(parts);
+    parts.forEach((p, i) => {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(u16(part.pos), 3, true));
-      geo.setIndex(new THREE.BufferAttribute(u32(part.idx), 1));
-      const m = new THREE.Mesh(geo, mat); if (mat === glassMat) m.renderOrder = 2; h.add(m);
-      tris += part.idx[1] / 3;
-    };
-    add(g.solid, g.id === 'people' ? peopleMat : solidMat);
-    add(g.glass, glassMat);
-    if (g.lines[1] && g.id !== 'people') {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(u16(g.lines), 3, true));
-      h.add(new THREE.LineSegments(geo, lineMat));
-      segs += g.lines[1] / 6;
-    }
+      geo.setAttribute('position', new THREE.BufferAttribute(p.pos, 3, true));
+      geo.setAttribute('piece', new THREE.BufferAttribute(centres[i], 3));
+      if (p.idx) {
+        geo.setIndex(new THREE.BufferAttribute(p.idx, 1));
+        const m = new THREE.Mesh(geo, p.mat); if (p.mat === glassMat) m.renderOrder = 2; h.add(m);
+        tris += p.idx.length / 3;
+      } else {
+        h.add(new THREE.LineSegments(geo, p.mat));
+        segs += p.pos.length / 6;
+      }
+    });
   }
   root.traverse(o => { o.frustumCulled = false; });
   $('load').remove();
