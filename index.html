@@ -103,7 +103,7 @@ footer{padding:28px max(4vw,16px);border-top:1px solid var(--line);color:var(--d
   <button class="btn" id="zin">+ Zoom in</button>
   <button class="btn" id="zout">− Zoom out</button>
   <button class="btn" id="orbit" aria-pressed="true">Orbit: on</button>
-  <label class="mono" for="exp">Explode <input type="range" autocomplete="off" id="exp" min="0" max="5" step="0.1" value="0"></label>
+  <label class="mono" for="exp">Explode <input type="range" autocomplete="off" id="exp" min="0" max="1" step="0.005" value="0" list="expkey"><datalist id="expkey"><option value="0.5"></option></datalist></label>
 </div>
 
 <section class="band" id="facts">
@@ -140,58 +140,53 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.55));
 const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(-1, 2, 1.4); scene.add(sun);
 const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);
 const holders = {};
-let R = 30, tween = null, SIZE = [30, 30, 30];
-// Explode: every separate piece moves away from the model's centre along all three axes,
-// by its own distance from the centre times K at full slider (slider runs 0-5).
-const K = 1.2 / 5;
-const EXP = {uExplode: {value: 0}, uCenter: {value: new THREE.Vector3()}};
-// Bounding sphere of the model; exploding scales every piece's offset, so the sphere grows with it.
-const radius = a => Math.hypot(...SIZE) / 2 * (1 + K * a);
-const centerY = a => 0;
-// Shift each vertex by (its piece's centre - model centre) * uExplode, on the GPU.
-function explodable(mat) {
-  mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, EXP);
-    sh.vertexShader = 'attribute vec3 piece;\nuniform float uExplode;\nuniform vec3 uCenter;\n' +
-      sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += (piece - uCenter) * uExplode;');
-  };
-  return mat;
-}
-// Split one layer into its separate pieces: vertices at the same spot are joined, as are the
-// corners of a triangle and the two ends of an edge line. Returns, per part, each vertex's piece centre.
-function pieceCentres(parts) {
-  let total = 0; for (const p of parts) total += p.pos.length / 3;
-  const parent = new Int32Array(total); for (let i = 0; i < total; i++) parent[i] = i;
-  const find = x => { while (parent[x] !== x) x = parent[x] = parent[parent[x]]; return x; };
-  const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[b] = a; };
-  const seen = new Map(); let base = 0;
-  for (const p of parts) {
-    const P = p.pos, n = P.length / 3;
-    for (let v = 0; v < n; v++) {
-      const k = P[3 * v] * 4294967296 + P[3 * v + 1] * 65536 + P[3 * v + 2];
-      const w = seen.get(k); if (w === undefined) seen.set(k, base + v); else join(w, base + v);
-    }
-    if (p.idx) { const I = p.idx; for (let t = 0; t < I.length; t += 3) { join(base + I[t], base + I[t + 1]); join(base + I[t], base + I[t + 2]); } }
-    else for (let v = 0; v < n; v += 2) join(base + v, base + v + 1);
-    base += n;
+let R = 30, tween = null, EXT = 1;
+// Explode. The slider runs 0-1 with a keyframe at KEY.
+// 0 to KEY: each exterior wall slides out as one block, the top net rises and the bottom net
+//           slides west, each as one block.
+// KEY to 1: the rectangular frames inside the walls and the net bays come apart from their block.
+// Floors (and what stands on them, the topography counting as the ground floor) rise straight up
+// over the whole slider. Pieces only move: nothing is ever scaled.
+const KEY = 0.5;
+const M = {                      // distances in metres
+  levelGap: 2.4,                 // extra gap between two floor levels at full slider
+  wallOut: 8,                    // wall block, outward, at the keyframe
+  frameOut: 3, frameSpread: 0.35,// frames: further out, and spread apart in the wall's plane
+  netOut: 10,                    // net blocks at the keyframe
+  bayOut: 3, baySpread: 0.35,    // net bays
+};
+const pieces = [];               // {obj, off: t => [x, y, z] in metres, Rhino axes}
+const ease = x => (x = Math.min(1, Math.max(0, x))) * x * (3 - 2 * x);
+const mid = (e, i) => (e[i] + e[i + 1]) / 2;
+const centre = e => (e[0] + e[e.length - 1]) / 2;
+let roofLevel = 9;
+// How far a piece of each kind has moved at slider value t.
+function mover(key, grid) {
+  const [kind, a1, a2, a3] = key;
+  const A = t => ease(t / KEY), B = t => ease((t - KEY) / (1 - KEY));
+  if (kind === 'lvl') return t => [0, 0, a1 * M.levelGap * t];
+  if (kind === 'wall') return t => [0, a1 * M.wallOut * A(t), 0];
+  if (kind === 'cell') {
+    const dx = mid(grid.wall_x, a2) - centre(grid.wall_x), dz = mid(grid.wall_z, a3) - centre(grid.wall_z);
+    return t => { const b = B(t); return [dx * M.frameSpread * b, a1 * (M.wallOut * A(t) + M.frameOut * b), dz * M.frameSpread * b]; };
   }
-  const lo = new Float32Array(total * 3).fill(Infinity), hi = new Float32Array(total * 3).fill(-Infinity);
-  const root = new Int32Array(total); base = 0;
-  for (const p of parts) {
-    const P = p.pos, n = P.length / 3;
-    for (let v = 0; v < n; v++) {
-      const r = root[base + v] = find(base + v);
-      for (let c = 0; c < 3; c++) { const x = P[3 * v + c]; if (x < lo[3 * r + c]) lo[3 * r + c] = x; if (x > hi[3 * r + c]) hi[3 * r + c] = x; }
-    }
-    base += n;
+  // Net: top block rises, bottom block slides west (down would run into the ground).
+  const dir = a1 === 'top' ? [0, 0, 1] : [-1, 0, 0];
+  if (kind === 'net') return t => dir.map(d => d * M.netOut * A(t));
+  if (kind === 'bay') {
+    const xs = a1 === 'top' ? [6.1, 24.1] : [2.5, 12.1];
+    const dx = mid(grid.bay_x, a2) - centre(xs), dy = mid(grid.bay_y, a3) - centre(grid.bay_y);
+    return t => { const a = A(t), b = B(t);
+      return [dx * M.baySpread * b + dir[0] * (M.netOut * a + M.bayOut * b), dy * M.baySpread * b, dir[2] * (M.netOut * a + M.bayOut * b)]; };
   }
-  base = 0;
-  return parts.map(p => {
-    const n = p.pos.length / 3, out = new Float32Array(n * 3);
-    for (let v = 0; v < n; v++) { const r = root[base + v]; for (let c = 0; c < 3; c++) out[3 * v + c] = (lo[3 * r + c] + hi[3 * r + c]) / 2 / 65535; }
-    base += n; return out;
-  });
+  return () => [0, 0, 0];
 }
+function explode(t) {
+  for (const p of pieces) { const o = p.off(t); p.obj.position.set(o[0] / EXT, o[1] / EXT, o[2] / EXT); }
+}
+const radius = () => R;
+// The camera never zooms with Explode; it only pans up to follow the rising floors.
+const centerY = t => roofLevel * M.levelGap * t / 2;
 // Camera distance that fits a sphere of radius r in the narrower of the two view angles.
 function fitDist(r) {
   const v = THREE.MathUtils.degToRad(camera.fov) / 2;
@@ -229,14 +224,12 @@ $('orbit').onclick = e => {
   e.currentTarget.setAttribute('aria-pressed', controls.autoRotate);
 };
 $('exp').oninput = e => {
-  const a = +e.target.value;
-  const prev = +e.target.dataset.a || 0; e.target.dataset.a = a;
-  EXP.uExplode.value = K * a;
-  // Keep the exploded model in frame: back the camera off by the same ratio the model grew.
+  const t = +e.target.value;
+  const prev = +e.target.dataset.t || 0; e.target.dataset.t = t;
+  explode(t);
   if (tween) { camera.position.copy(tween.to); tween = null; }
-  const off = camera.position.clone().sub(controls.target).multiplyScalar(fitDist(radius(a)) / fitDist(radius(prev)));
-  controls.target.y += centerY(a) - centerY(prev);
-  camera.position.copy(controls.target).add(off);
+  const dy = centerY(t) - centerY(prev);
+  controls.target.y += dy; camera.position.y += dy;
 };
 addEventListener('keydown', e => {
   if (e.target.closest('input')) return;
@@ -286,44 +279,66 @@ function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 
 async function start() {
   const man = await (await fetch('model.json')).json();
+  const exJob = Promise.all([fetch('explode.json').then(r => r.json()), fetch('explode.bin').then(r => r.arrayBuffer())]).catch(() => null);
   const buf = await fetchBytes('model.bin').catch(() => fetchBytes('model.b64.txt'));
-  const ext = 65535 * man.scale;
+  const ex = await exJob;
+  const ext = EXT = 65535 * man.scale;
   const [sx, sy, sz] = man.size;
   root.position.set(-sx / 2, -sz / 2, sy / 2);
-  SIZE = [sx, sy, sz]; R = radius(0);
-  EXP.uCenter.value.set(sx, sy, sz).multiplyScalar(0.5 / ext);
+  R = Math.hypot(sx, sy, sz) / 2;
   const u16 = ([o, n]) => new Uint16Array(buf, o, n);
   const u32 = ([o, n]) => new Uint32Array(buf, o, n);
   $('ltxt').textContent = 'Building model';
   await new Promise(r => setTimeout(r, 30));
-  const lineMat = explodable(new THREE.LineBasicMaterial({color: 0xf2f4f7, transparent: true, opacity: 0.8}));
-  const solidMat = explodable(new THREE.MeshPhongMaterial({color: 0x161d27, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
-  const glassMat = explodable(new THREE.MeshPhongMaterial({color: 0x49b6ff, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, flatShading: true}));
-  const peopleMat = explodable(new THREE.MeshPhongMaterial({color: 0x49b6ff, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
+  const lineMat = new THREE.LineBasicMaterial({color: 0xf2f4f7, transparent: true, opacity: 0.8});
+  const solidMat = new THREE.MeshPhongMaterial({color: 0x161d27, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+  const glassMat = new THREE.MeshPhongMaterial({color: 0x49b6ff, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, flatShading: true});
+  const peopleMat = new THREE.MeshPhongMaterial({color: 0x49b6ff, flatShading: true, shininess: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+  if (ex) for (const id in ex[0].groups) for (const k of ex[0].groups[id].pieces) if (k[0] === 'lvl') roofLevel = Math.max(roofLevel, k[1]);
   let segs = 0, tris = 0, objs = 0;
   for (const g of man.groups) {
     const h = new THREE.Group(); h.scale.setScalar(ext); root.add(h); holders[g.id] = h;
     objs += g.objects;
-    const parts = [];
-    if (g.solid.idx[1]) parts.push({pos: u16(g.solid.pos), idx: u32(g.solid.idx), mat: g.id === 'people' ? peopleMat : solidMat});
-    if (g.glass.idx[1]) parts.push({pos: u16(g.glass.pos), idx: u32(g.glass.idx), mat: glassMat});
-    if (g.lines[1] && g.id !== 'people') parts.push({pos: u16(g.lines), idx: null, mat: lineMat});
-    const centres = pieceCentres(parts);
-    parts.forEach((p, i) => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(p.pos, 3, true));
-      geo.setAttribute('piece', new THREE.BufferAttribute(centres[i], 3));
-      if (p.idx) {
-        geo.setIndex(new THREE.BufferAttribute(p.idx, 1));
-        const m = new THREE.Mesh(geo, p.mat); if (p.mat === glassMat) m.renderOrder = 2; h.add(m);
-        tris += p.idx.length / 3;
-      } else {
-        h.add(new THREE.LineSegments(geo, p.mat));
-        segs += p.pos.length / 6;
-      }
-    });
+    // One holder per piece; every piece shares the layer's vertex buffer and draws only its own
+    // triangles / edge lines, picked by the piece ids in explode.bin.
+    const info = ex && ex[0].groups[g.id];
+    const keys = info ? info.pieces : [['static']];
+    const objs3 = keys.map(k => { const o = new THREE.Group(); h.add(o); pieces.push({obj: o, off: mover(k, ex && ex[0].grid)}); return o; });
+    const split = (ids, n, per, make) => {
+      const count = new Uint32Array(keys.length);
+      for (let i = 0; i < n; i++) count[ids ? ids[i] : 0]++;
+      const lists = keys.map((_, p) => new Uint32Array(count[p] * per)), fill = new Uint32Array(keys.length);
+      for (let i = 0; i < n; i++) { const p = ids ? ids[i] : 0; const L = lists[p]; let f = fill[p];
+        for (let c = 0; c < per; c++) L[f++] = make(i, c); fill[p] = f; }
+      lists.forEach((L, p) => L.length && objs3[p].userData.add(L));
+    };
+    const ids = kind => info && info[kind][1] ? new Uint8Array(ex[1], info[kind][0], info[kind][1]) : null;
+    const mesh = (part, kind, mat) => {
+      if (!part.idx[1]) return;
+      const pos = new THREE.BufferAttribute(u16(part.pos), 3, true), I = u32(part.idx);
+      objs3.forEach(o => o.userData.add = L => {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', pos); geo.setIndex(new THREE.BufferAttribute(L, 1));
+        const m = new THREE.Mesh(geo, mat); if (mat === glassMat) m.renderOrder = 2; o.add(m);
+      });
+      split(ids(kind), I.length / 3, 3, (t, c) => I[3 * t + c]);
+      tris += I.length / 3;
+    };
+    mesh(g.solid, 'solid', g.id === 'people' ? peopleMat : solidMat);
+    mesh(g.glass, 'glass', glassMat);
+    if (g.lines[1] && g.id !== 'people') {
+      const pos = new THREE.BufferAttribute(u16(g.lines), 3, true);
+      objs3.forEach(o => o.userData.add = L => {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', pos); geo.setIndex(new THREE.BufferAttribute(L, 1));
+        o.add(new THREE.LineSegments(geo, lineMat));
+      });
+      split(ids('lines'), g.lines[1] / 6, 2, (s, c) => 2 * s + c);
+      segs += g.lines[1] / 6;
+    }
+    objs3.forEach(o => delete o.userData.add);
   }
   root.traverse(o => { o.frustumCulled = false; });
+  explode(+$('exp').value);
+  if (!ex) $('exp').disabled = true;
   $('load').remove();
   camera.position.set(-1, 0.8, 1).normalize().multiplyScalar(fitDist(R));
   goView(0);
