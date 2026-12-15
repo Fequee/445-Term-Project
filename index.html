@@ -41,14 +41,27 @@ input[type=range]{width:160px;accent-color:var(--acc);height:44px}
 .band{padding:clamp(28px,4vw,64px) max(4vw,16px)}
 .band h2{font-weight:900;text-transform:uppercase;font-size:clamp(28px,4vw,48px);line-height:1.05;margin:0 0 6px}
 .band>p{color:var(--dim);margin:0 0 24px;max-width:70ch}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:12px;max-width:1400px}
-.card{all:unset;box-sizing:border-box;cursor:pointer;background:var(--panel);border:1px solid var(--line);padding:16px;display:grid;gap:6px;min-height:150px;align-content:start}
-.card .n{font-weight:900;font-size:44px;line-height:1}
-.card .t{font-weight:800;font-size:17px;text-transform:uppercase;line-height:1.15}
-.card .c{color:var(--dim)}
-.card .s{justify-self:start;margin-top:6px;border:1px solid #4a5361;padding:6px 8px;font-size:12px}
-.card[aria-pressed=true] .s{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.card[aria-pressed=false]{opacity:.45}
+.layers{position:absolute;left:max(4vw,16px);top:24px;z-index:2;width:236px;background:rgba(12,16,22,.82);border:1px solid var(--line);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.layers[hidden]{display:none}
+.layers h2{margin:0;padding:10px 12px;border-bottom:1px solid var(--line);color:var(--dim);font-weight:400;display:flex;justify-content:space-between}
+.layers ul{list-style:none;margin:0;padding:4px 0}
+.card{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:14px 1fr auto;align-items:center;gap:10px;width:100%;min-height:38px;padding:4px 12px}
+.card:hover{background:rgba(255,255,255,.05)}
+.card .sw{width:12px;height:12px;border:1.5px solid var(--ink)}
+.card[aria-pressed=true] .sw{background:var(--ink)}
+.card .t{font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:.03em;line-height:1.15}
+.card .c{color:var(--dim);font-size:11px;letter-spacing:.06em}
+.card[aria-pressed=false] .t,.card[aria-pressed=false] .c{opacity:.4}
+@media(min-width:701px){.stage{min-height:600px}}
+@media(max-width:700px){
+  .layers{left:8px;right:8px;top:8px;width:auto}
+  .layers h2{display:none}
+  .layers ul{display:flex;flex-wrap:wrap;gap:4px;padding:6px}
+  .card{width:auto;grid-template-columns:10px auto;min-height:32px;padding:4px 8px;border:1px solid var(--line)}
+  .card .sw{width:8px;height:8px}
+  .card .t{font-size:11px}
+  .card .c{display:none}
+}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);max-width:1400px}
 .facts div{background:var(--bg);padding:20px}
 .facts b{display:block;font-weight:900;font-size:clamp(28px,3.4vw,40px);line-height:1.05}
@@ -63,11 +76,15 @@ footer{padding:28px max(4vw,16px);border-top:1px solid var(--line);color:var(--d
     <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#f2f4f7" stroke-width="2"/><path d="M20 8 31 14v12l-11 6-11-6V14z" fill="none" stroke="#f2f4f7" stroke-width="2"/><path d="M9 14l11 6 11-6M20 20v12" fill="none" stroke="#49b6ff" stroke-width="2"/></svg>
     <span><b>TERM PROJECT</b><small>ARCH 445</small></span>
   </a>
-  <nav><a href="#model">Model</a><a href="#systems">Systems</a><a href="#facts">Facts</a></nav>
+  <nav><a href="#model">Model</a><a href="#facts">Facts</a></nav>
 </header>
 
 <section class="stage" id="model">
   <canvas id="view" aria-label="Interactive 3D model, drag to rotate"></canvas>
+  <div class="layers" id="layers" hidden>
+    <h2 class="mono"><span>Layers</span><span id="lcount"></span></h2>
+    <ul id="cards" aria-label="Show or hide building systems"></ul>
+  </div>
   <div id="load"><div><div class="mono" id="ltxt">Loading model</div><div class="bar"><i id="lbar"></i></div></div></div>
   <div class="title">
     <h1><span>Steel, net</span>and glass block</h1>
@@ -85,12 +102,6 @@ footer{padding:28px max(4vw,16px);border-top:1px solid var(--line);color:var(--d
   <button class="btn" id="orbit" aria-pressed="true">Orbit: on</button>
   <label class="mono" for="exp">Explode <input type="range" autocomplete="off" id="exp" min="0" max="5" step="0.1" value="0"></label>
 </div>
-
-<section class="band" id="systems">
-  <h2>Seven systems, one model</h2>
-  <p>Switch a system off to see what sits behind it, or pull them apart with Explode. Counts are the parts exported from Rhino.</p>
-  <div class="cards" id="cards"></div>
-</section>
 
 <section class="band" id="facts">
   <h2>The cutout in numbers</h2>
@@ -246,16 +257,22 @@ async function start() {
   camera.position.set(-1, 0.8, 1).normalize().multiplyScalar(R * 3.1);
   goView(0);
 
-  $('cards').innerHTML = man.groups.map((g, i) =>
-    '<button class="card" aria-pressed="true" data-id="' + esc(g.id) + '"><span class="n">0' + (i + 1) +
-    '</span><span class="t">' + esc(g.label) + '</span><span class="c mono">' + esc(g.objects.toLocaleString()) +
-    ' parts</span><span class="s mono">Shown</span></button>').join('');
+  $('cards').innerHTML = man.groups.map(g =>
+    '<li><button class="card" aria-pressed="true" data-id="' + esc(g.id) + '"><span class="sw" aria-hidden="true"></span><span class="t">' +
+    esc(g.label) + '</span><span class="c mono">' + esc(g.objects.toLocaleString()) + '</span></button></li>').join('');
+  const count = () => {
+    const n = document.querySelectorAll('#cards .card[aria-pressed=true]').length;
+    $('lcount').textContent = n + ' / ' + man.groups.length;
+  };
   $('cards').onclick = e => {
     const c = e.target.closest('.card'); if (!c) return;
     const on = c.getAttribute('aria-pressed') !== 'true';
-    c.setAttribute('aria-pressed', on); c.querySelector('.s').textContent = on ? 'Shown' : 'Hidden';
+    c.setAttribute('aria-pressed', on);
     holders[c.dataset.id].visible = on;
+    count();
   };
+  count();
+  $('layers').hidden = false;
   const facts = [
     [sx.toFixed(1) + ' m', 'East–west'],
     [sy.toFixed(1) + ' m', 'North–south'],
