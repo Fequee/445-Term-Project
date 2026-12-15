@@ -61,6 +61,9 @@ input[type=range]{width:160px;accent-color:var(--acc);height:44px}
   .card .sw{width:8px;height:8px}
   .card .t{font-size:11px}
   .card .c{display:none}
+  .title{bottom:16px}
+  .title h1{font-size:28px}
+  .title p{display:none}
 }
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);max-width:1400px}
 .facts div{background:var(--bg);padding:20px}
@@ -138,7 +141,16 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.55));
 const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(-1, 2, 1.4); scene.add(sun);
 const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);
 const holders = {};
-let R = 30, tween = null;
+let R = 30, tween = null, SIZE = [30, 30, 30], EXP_MAX = 5;
+// Bounding sphere of the model, grown by how far Explode has pulled the layers up.
+const radius = a => Math.hypot(SIZE[0], SIZE[1], SIZE[2] + EXP_MAX * a) / 2;
+const centerY = a => EXP_MAX * a / 2;
+// Camera distance that fits a sphere of radius r in the narrower of the two view angles.
+function fitDist(r) {
+  const v = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const h = Math.atan(Math.tan(v) * camera.aspect);
+  return r * 0.8 / Math.sin(Math.min(v, h));
+}
 
 const ro = new ResizeObserver(() => {
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -151,9 +163,10 @@ ro.observe(canvas);
 function goView(i) {
   vi = (i + VIEWS.length) % VIEWS.length;
   $('vname').textContent = VIEWS[vi][0];
-  const d = new THREE.Vector3(...VIEWS[vi][1]).normalize().multiplyScalar(R * 3.1);
-  tween = {from: camera.position.clone(), to: d, t: 0};
-  controls.target.set(0, 0, 0);
+  const a = +$('exp').value;
+  const d = new THREE.Vector3(...VIEWS[vi][1]).normalize().multiplyScalar(fitDist(radius(a)));
+  controls.target.set(0, centerY(a), 0);
+  tween = {from: camera.position.clone(), to: d.add(controls.target), t: 0};
 }
 function zoom(f) {
   const off = camera.position.clone().sub(controls.target).multiplyScalar(f);
@@ -170,7 +183,13 @@ $('orbit').onclick = e => {
 };
 $('exp').oninput = e => {
   const a = +e.target.value;
+  const prev = +e.target.dataset.a || 0; e.target.dataset.a = a;
   for (const id in holders) holders[id].position.z = (EXPLODE[id] || 0) * a;
+  // Keep the exploded model in frame: move the orbit centre up and back off by the same zoom ratio.
+  if (tween) { camera.position.copy(tween.to); tween = null; }
+  const off = camera.position.clone().sub(controls.target).multiplyScalar(fitDist(radius(a)) / fitDist(radius(prev)));
+  controls.target.y += centerY(a) - centerY(prev);
+  camera.position.copy(controls.target).add(off);
 };
 addEventListener('keydown', e => {
   if (e.target.closest('input')) return;
@@ -224,7 +243,7 @@ async function start() {
   const ext = 65535 * man.scale;
   const [sx, sy, sz] = man.size;
   root.position.set(-sx / 2, -sz / 2, sy / 2);
-  R = Math.hypot(sx, sy, sz) / 2;
+  SIZE = [sx, sy, sz]; R = radius(0);
   const u16 = ([o, n]) => new Uint16Array(buf, o, n);
   const u32 = ([o, n]) => new Uint32Array(buf, o, n);
   const lineMat = new THREE.LineBasicMaterial({color: 0xf2f4f7, transparent: true, opacity: 0.8});
@@ -254,7 +273,7 @@ async function start() {
   }
   root.traverse(o => { o.frustumCulled = false; });
   $('load').remove();
-  camera.position.set(-1, 0.8, 1).normalize().multiplyScalar(R * 3.1);
+  camera.position.set(-1, 0.8, 1).normalize().multiplyScalar(fitDist(R));
   goView(0);
 
   $('cards').innerHTML = man.groups.map(g =>
